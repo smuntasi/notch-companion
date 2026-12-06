@@ -15,3 +15,6 @@ DerivedData/
 # Personal notes, not part of the public repo
 LINKEDIN_POST.md
 DEMO_SHOTLIST.md
+
+# Large demo video for LinkedIn, kept local (the README uses demo.gif)
+docs/media/demo.mp4

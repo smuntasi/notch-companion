@@ -9,7 +9,7 @@ no accounts, no tracking.
 
 ![Notch Companion opened on the Home tab](docs/media/home.png)
 
-<!-- Replace with the demo GIF once recorded: docs/media/demo.gif -->
+![Demo: lyrics, now playing, shelf, notes, clipboard and quick capture](docs/media/demo.gif)
 
 ## What it does
 
