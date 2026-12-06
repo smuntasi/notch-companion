@@ -129,12 +129,21 @@ enum LyricsService {
         var inWords = false
         var current: (text: String, start: Double, end: Double)?
         var sawLines = false
+        var lineText = ""
+        var anyWordTiming = false
 
         func flushPiece() { if let c = current { pieces.append(c); current = nil } }
         func flushLine() {
             flushPiece()
             guard sawLines else { return }
-            lines.append(LyricLine(start: lineStart, end: lineEnd, words: group(pieces)))
+            if pieces.isEmpty {
+                // Some lyricsfiles carry only line timing: estimate the words inside the line.
+                let (words, sungEnd) = estimateWords(lineText, start: lineStart, next: lineEnd)
+                lines.append(LyricLine(start: lineStart, end: words.isEmpty ? lineEnd : sungEnd, words: words))
+            } else {
+                anyWordTiming = true
+                lines.append(LyricLine(start: lineStart, end: lineEnd, words: group(pieces)))
+            }
             pieces = []
         }
 
@@ -147,6 +156,7 @@ enum LyricsService {
                 // New line.
                 if !(lines.isEmpty && pieces.isEmpty && current == nil && lineEnd == 0) { flushLine() }
                 inWords = false; lineStart = 0; lineEnd = 0
+                lineText = unquote(String(line.dropFirst("- text:".count)))
             } else if indent == 2, line.hasPrefix("start_ms:") {
                 lineStart = ms(line)
             } else if indent == 2, line.hasPrefix("end_ms:") {
@@ -164,7 +174,7 @@ enum LyricsService {
         }
         flushLine()
         let cleaned = lines.filter { !$0.words.isEmpty || $0.end > $0.start }
-        return cleaned.isEmpty ? nil : Lyrics(lines: cleaned, wordSynced: true)
+        return cleaned.isEmpty ? nil : Lyrics(lines: cleaned, wordSynced: anyWordTiming)
     }
 
     private static func ms(_ line: String) -> Double {
@@ -219,28 +229,32 @@ enum LyricsService {
         var lines: [LyricLine] = []
         for (i, (start, text)) in stamped.enumerated() {
             let next = i + 1 < stamped.count ? stamped[i + 1].0 : (duration > 0 ? duration : start + 5)
-            let tokens = text.split(separator: " ").map(String.init)
-            guard !tokens.isEmpty else {
-                lines.append(LyricLine(start: start, end: next, words: []))
-                continue
-            }
-            // How long the line is actually sung: fill most of the gap, but never drag
-            // slow lines across an instrumental break.
-            let gap = max(0.4, next - start)
-            let sung = min(gap * 0.92, Double(tokens.count) * 0.62 + 0.5)
-            let weights = tokens.map { Double(syllables($0)) + 0.35 }
-            let total = weights.reduce(0, +)
-            var t = start
-            var words: [LyricWord] = []
-            for (j, token) in tokens.enumerated() {
-                let d = sung * weights[j] / total
-                let piece = LyricPiece(text: token + (j < tokens.count - 1 ? " " : ""), start: t, end: t + d)
-                words.append(LyricWord(pieces: [piece]))
-                t += d
-            }
-            lines.append(LyricLine(start: start, end: start + sung, words: words))
+            let (words, sungEnd) = estimateWords(text, start: start, next: next)
+            lines.append(LyricLine(start: start, end: words.isEmpty ? next : sungEnd, words: words))
         }
         return Lyrics(lines: lines, wordSynced: false)
+    }
+
+    /// Spreads a line's words over the time it is likely sung, weighted by syllables.
+    /// Returns no words for an empty line. `next` is when the following line starts.
+    static func estimateWords(_ text: String, start: Double, next: Double) -> ([LyricWord], Double) {
+        let tokens = text.split(separator: " ").map(String.init)
+        guard !tokens.isEmpty else { return ([], next) }
+        // How long the line is actually sung: fill most of the gap, but never drag
+        // slow lines across an instrumental break.
+        let gap = max(0.4, next - start)
+        let sung = min(gap * 0.92, Double(tokens.count) * 0.62 + 0.5)
+        let weights = tokens.map { Double(syllables($0)) + 0.35 }
+        let total = weights.reduce(0, +)
+        var t = start
+        var words: [LyricWord] = []
+        for (j, token) in tokens.enumerated() {
+            let d = sung * weights[j] / total
+            let piece = LyricPiece(text: token + (j < tokens.count - 1 ? " " : ""), start: t, end: t + d)
+            words.append(LyricWord(pieces: [piece]))
+            t += d
+        }
+        return (words, start + sung)
     }
 
     /// Rough syllable count: groups of vowels (works well enough for timing in most languages).
