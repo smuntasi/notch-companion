@@ -52,7 +52,7 @@ no accounts, no tracking.
 ## Build and run
 
 ```bash
-git clone <REPO_URL>
+git clone https://github.com/smuntasi/notch-companion.git
 cd notch-companion
 ./build.sh
 open "build/Notch Companion.app"
