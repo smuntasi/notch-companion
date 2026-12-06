@@ -1,0 +1,17 @@
+# SwiftPM / build output
+.build/
+build/
+dist/
+*.xcodeproj/
+.swiftpm/
+DerivedData/
+
+# macOS
+.DS_Store
+
+# Logs and local test output
+*.log
+
+# Personal notes, not part of the public repo
+LINKEDIN_POST.md
+DEMO_SHOTLIST.md

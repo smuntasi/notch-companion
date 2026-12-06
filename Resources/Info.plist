@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.safwan.notchcompanion</string>
+    <key>CFBundleName</key><string>Notch Companion</string>
+    <key>CFBundleDisplayName</key><string>Notch Companion</string>
+    <key>CFBundleExecutable</key><string>NotchCompanion</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocationUsageDescription</key><string>Notch Companion uses your approximate location (rounded to about 10 km) to dress the spider for the weather.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Notch Companion uses your approximate location (rounded to about 10 km) to dress the spider for the weather.</string>
+    <key>NSCameraUsageDescription</key><string>Notch Companion shows a quick camera mirror when you open the Mirror tab.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Notch Companion listens to system audio to drive the music visualizer. Nothing is recorded or saved.</string>
+    <key>NSAppleEventsUsageDescription</key><string>Notch Companion reads the song playing in Spotify or Music and lets you control playback from the notch.</string>
+</dict>
+</plist>
