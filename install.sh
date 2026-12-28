@@ -1,6 +1,5 @@
 #!/bin/zsh
 # Builds Notch Companion, installs it to /Applications and relaunches it.
-# The installed copy registers itself to launch at login.
 set -e
 cd "$(dirname "$0")"
 ./build.sh

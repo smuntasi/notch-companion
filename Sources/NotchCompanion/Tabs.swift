@@ -19,8 +19,8 @@ struct NowPlayingCard: View {
 
     var body: some View {
         let playing = state.track?.isPlaying ?? false
-        RisoCard(padding: EdgeInsets(top: 9, leading: 10, bottom: 9, trailing: 12)) {
-            HStack(alignment: .center, spacing: 12) {
+        RisoCard(padding: EdgeInsets(top: 9, leading: Theme.skin == .ticket ? 14 : 10, bottom: 9, trailing: 14), tear: 93) {
+            HStack(alignment: .center, spacing: Theme.skin == .ticket ? 16 : 12) {
                 Cover(original: state.originalArt, riso: state.risoArt)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 6) {
@@ -41,7 +41,8 @@ struct NowPlayingCard: View {
                     }
                     Text(state.track?.title ?? "Nothing playing")
                         .font(Theme.serif(21, bold: true))
-                        .tracking(-0.6)
+                        .tracking(Theme.skin == .riso ? -0.6 : 0)
+                        .minimumScaleFactor(0.7)
                         .foregroundColor(Theme.ink)
                         .lineLimit(1)
                         .padding(.top, 3)
@@ -56,7 +57,14 @@ struct NowPlayingCard: View {
                             InkButton(icon: playing ? .pause : .play, primary: true, label: playing ? "Pause" : "Play") { state.media("playpause") }
                             InkButton(icon: .next, label: "Next track") { state.media("next track") }
                             Spacer(minLength: 0)
-                            PinkBars(peaks: [14, 18, 15, 11, 16, 10, 7], bands: [0, 1, 2, 3, 4, 5, 6])
+                            if Theme.skin == .ticket, let length = state.track?.duration, length > 0 {
+                                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                                    Barcode(fraction: state.playhead.time(at: max(ctx.date, Date())) / length)
+                                }
+                                .frame(maxWidth: 130).frame(height: 18)
+                            } else {
+                                PinkBars(peaks: [14, 18, 15, 11, 16, 10, 7], bands: [0, 1, 2, 3, 4, 5, 6])
+                            }
                         }
                         .padding(.top, 5)
                     }
@@ -112,7 +120,8 @@ struct TelemetryCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text(Self.clock.string(from: state.now))
                         .font(Theme.serif(29, bold: true))
-                        .tracking(-1.2)
+                        .tracking(Theme.skin == .riso ? -1.2 : 0)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                         .monospacedDigit()
                     Text(Self.ampm.string(from: state.now))
                         .font(Theme.serif(12, bold: true))
@@ -144,18 +153,19 @@ struct ShelfTab: View {
 
     var body: some View {
         let highlight = targeted || state.dragHover
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = Theme.shape(16)
+        let line = highlight ? Theme.spark : Theme.current.onSheet
         HStack(spacing: 10) {
             VStack(spacing: 7) {
-                InkIcon(kind: .tray, color: highlight ? Theme.pink : Theme.blue).frame(width: 20, height: 18)
+                InkIcon(kind: .tray, color: line).frame(width: 20, height: 18)
                 Text(highlight ? "let go to park it" : "drop files here")
                     .font(Theme.serif(11, italic: true))
-                    .foregroundColor(highlight ? Theme.pink : Theme.ink)
+                    .foregroundColor(line)
             }
             .frame(width: 142)
             .frame(maxHeight: .infinity)
             .background(shape.fill(highlight ? Theme.pink.opacity(0.12) : Color.clear))
-            .overlay(shape.strokeBorder(highlight ? Theme.pink : Theme.blue, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+            .overlay(shape.strokeBorder(line, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
             .scaleEffect(highlight ? 1.02 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.7), value: highlight)
 
@@ -199,20 +209,53 @@ struct ShelfTile: View {
     let item: ShelfItem
     @State private var hover = false
 
+    @State private var thumb: NSImage?
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(alignment: .top, spacing: 6) {
-            Image(nsImage: item.icon).resizable().frame(width: 22, height: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name)
-                    .font(Theme.serif(11, bold: true))
-                    .foregroundColor(Theme.ink)
-                    .lineLimit(1).truncationMode(.middle)
-                Text(item.sizeText).font(Theme.serif(9, italic: true)).foregroundColor(Theme.inkSoft)
+        let shape = Theme.shape(10)
+        let photo = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        VStack(alignment: .leading, spacing: 3) {
+            // Polaroid window: the picture itself for images, the file's icon otherwise.
+            ZStack(alignment: .bottomTrailing) {
+                ZStack {
+                    Theme.tile
+                    if let thumb {
+                        let ratio = thumb.size.width / max(thumb.size.height, 1)
+                        if ratio > 3 || ratio < 1 / 3 {
+                            // Slivers (a strip of the menu bar) would crop to nothing: show them whole.
+                            Image(nsImage: thumb).resizable().scaledToFit()
+                        } else {
+                            Image(nsImage: thumb).resizable().scaledToFill()
+                        }
+                    } else {
+                        Image(nsImage: item.icon).resizable().scaledToFit().frame(width: 28, height: 28)
+                    }
+                }
+                .frame(width: 80, height: 42)
+                .clipShape(photo)
+                .overlay(photo.strokeBorder(Theme.blue.opacity(0.4), lineWidth: 0.5))
+                if !item.sizeText.isEmpty {
+                    Text(item.sizeText)
+                        .font(Theme.serif(7.5, italic: true))
+                        .foregroundColor(Theme.ink)
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(Capsule().fill(Theme.paper.opacity(0.92)))
+                        .overlay(Capsule().strokeBorder(Theme.blue.opacity(0.35), lineWidth: 0.5))
+                        .padding(3)
+                }
             }
+            Text(item.name)
+                .font(Theme.serif(10, bold: true))
+                .foregroundColor(Theme.ink)
+                .lineLimit(1).truncationMode(.middle)
         }
-        .padding(6)
-        .frame(width: 110, alignment: .leading)
+        .task(id: item.url) {
+            guard item.isImage else { thumb = nil; return }
+            thumb = ShelfThumbnails.cached(item.url)
+            if thumb == nil { thumb = await ShelfThumbnails.load(item.url) }
+        }
+        .padding(4)
+        .frame(width: 88, alignment: .leading)
         .background(shape.fill(hover ? Theme.tileHover : Theme.paper))
         .overlay(shape.strokeBorder(Theme.blue.opacity(hover ? 1 : 0.5), lineWidth: 1))
         .offset(y: hover ? -1 : 0)
@@ -301,7 +344,7 @@ struct ClipRow: View {
     @State private var copied = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = Theme.shape(8)
         HStack(spacing: 8) {
             if let img = clip.image {
                 Image(nsImage: img).resizable().scaledToFill()
@@ -443,14 +486,14 @@ struct MirrorTab: View {
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.blue, lineWidth: 1))
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.pink).offset(x: 2, y: 2))
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.shade).offset(x: Theme.shift, y: Theme.shift))
             .onAppear {
                 camera.setViewSize(geo.size)
                 camera.start()
                 shotsLeft = Self.estimateShotsLeft()
                 focusLockedAt = Date()
                 // Debug: NOTCH_DEBUG_BOOTH=1 shoots a strip shortly after the tab opens.
-                if ProcessInfo.processInfo.environment["NOTCH_DEBUG_BOOTH"] != nil {
+                if DebugHooks.env["NOTCH_DEBUG_BOOTH"] != nil {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Task { await runBooth() } }
                 }
             }
@@ -495,7 +538,7 @@ struct MirrorTab: View {
             review = (image, photos, stripTheme, date)
         }
         // Debug: NOTCH_DEBUG_BOOTH_KEEP=1 keeps the strip by itself after a moment.
-        if ProcessInfo.processInfo.environment["NOTCH_DEBUG_BOOTH_KEEP"] != nil {
+        if DebugHooks.env["NOTCH_DEBUG_BOOTH_KEEP"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { keep() }
         }
     }
@@ -505,7 +548,7 @@ struct MirrorTab: View {
         guard let r = review, !savedNote,
               let url = PhotoBooth.save(r.image, theme: r.theme, date: r.date) else { return }
         // Debug runs also print the same photos in every other theme, for comparison.
-        if ProcessInfo.processInfo.environment["NOTCH_DEBUG_BOOTH_DIR"] != nil {
+        if DebugHooks.env["NOTCH_DEBUG_BOOTH_DIR"] != nil {
             for other in StripTheme.allCases where other != r.theme {
                 if let img = PhotoBooth.render(photos: r.photos, theme: other, date: r.date) {
                     _ = PhotoBooth.save(img, theme: other, date: r.date)

@@ -45,7 +45,7 @@ final class SearchIndex {
     private func open() {
         let fm = FileManager.default
         let dir: URL
-        if let debug = ProcessInfo.processInfo.environment["NOTCH_DEBUG_SEARCH_DIR"] {
+        if let debug = DebugHooks.env["NOTCH_DEBUG_SEARCH_DIR"] {
             dir = URL(fileURLWithPath: debug)
         } else {
             dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("NotchCompanion")
@@ -111,6 +111,15 @@ final class SearchIndex {
                 DELETE FROM docs WHERE rowid IN (
                     SELECT rowid FROM docs WHERE kind = 'clip' ORDER BY date DESC LIMIT -1 OFFSET ?)
                 """, [Self.maxClips])
+        }
+    }
+
+    /// Forgets every copied text and rewrites the file, so nothing of it is left on disk.
+    func clearClips() {
+        queue.async { [self] in
+            exec("DELETE FROM docs WHERE kind = 'clip'")
+            exec("INSERT INTO docs(docs) VALUES('optimize')")
+            exec("VACUUM")
         }
     }
 

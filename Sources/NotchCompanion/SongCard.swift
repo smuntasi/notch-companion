@@ -51,7 +51,7 @@ struct SongCardView: View {
     private let stub: CGFloat = 70   // width of the art stub, where the perforation sits
 
     var body: some View {
-        if let card = state.songCard, !state.expanded {
+        if let card = state.songCard, !state.expanded, state.volumeHUD == nil {
             GeometryReader { geo in
                 TimelineView(.animation) { ctx in
                     let t = ctx.date.timeIntervalSince(card.start)
@@ -69,13 +69,14 @@ struct SongCardView: View {
     }
 
     private func ticket(_ card: SongCard) -> some View {
-        let shape = TicketShape(perforation: stub)
+        let shape = Theme.skin == .riso ? AnyShape(TicketShape(perforation: stub)) : AnyShape(Theme.shape(10, tear: stub))
+        let ticket = Theme.skin == .ticket
         return HStack(spacing: 0) {
             CardArt(image: card.art)
                 .frame(width: stub)
             // Perforation between the stub and the body.
             Path { p in p.move(to: CGPoint(x: 0, y: 6)); p.addLine(to: CGPoint(x: 0, y: 56)) }
-                .stroke(Theme.blue.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                .stroke(Theme.blue.opacity(ticket ? 1 : 0.45), style: ticket ? TearLine.style : StrokeStyle(lineWidth: 1, dash: [2, 3]))
                 .frame(width: 1, height: 62)
             VStack(alignment: .leading, spacing: 2) {
                 Text("now playing")
@@ -97,8 +98,8 @@ struct SongCardView: View {
         .frame(height: 62)
         .fixedSize()
         .background(shape.fill(Theme.paper))
-        .overlay(shape.stroke(Theme.blue, lineWidth: 1))
-        .background(shape.fill(Theme.pink).offset(x: 2, y: 2))
+        .overlay(shape.stroke(Theme.edge, lineWidth: Theme.current.line))
+        .background(shape.fill(Theme.shade).offset(x: Theme.shift, y: Theme.shift))
     }
 
     /// Drop with a little bounce and tilt, hold, then fold back up into the notch.

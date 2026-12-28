@@ -145,7 +145,7 @@ struct LyricRibbon: View {
                     let t = state.playhead.time(at: ctx.date)
                     let idx = lyrics.lineIndex(at: t)
                     let resting = lyrics.isBreak(at: t, index: idx)
-                    let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    let shape = Theme.shape(10)
 
                     ZStack {
                         if resting {
@@ -172,9 +172,7 @@ struct LyricRibbon: View {
                     .frame(maxWidth: 400)
                     .fixedSize()
                     .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(shape.fill(Theme.paper))
-                    .overlay(shape.strokeBorder(Theme.blue, lineWidth: 1))
-                    .background(shape.fill(Theme.pink).offset(x: 2, y: 2))
+                    .printed(shape)
                     .animation(.spring(response: 0.35, dampingFraction: 0.86), value: idx)
                     .animation(.spring(response: 0.35, dampingFraction: 0.86), value: resting)
                     .position(x: geo.size.width / 2, y: state.notch.height + 22)
@@ -263,7 +261,7 @@ struct PaperToggle: View {
             ZStack(alignment: on ? .trailing : .leading) {
                 Capsule().fill(on ? Theme.blue : Theme.paper)
                     .overlay(Capsule().strokeBorder(Theme.blue, lineWidth: 1))
-                Circle().fill(on ? Theme.cream : Theme.blue).frame(width: 9, height: 9).padding(2.5)
+                Circle().fill(on ? Theme.onMain : Theme.blue).frame(width: 9, height: 9).padding(2.5)
             }
             .frame(width: 26, height: 14)
             .contentShape(Capsule())

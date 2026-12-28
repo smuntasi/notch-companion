@@ -2,8 +2,10 @@ import AppKit
 import SwiftUI
 
 enum Tab: String, CaseIterable, Identifiable {
-    case home = "Home", lyrics = "Lyrics", shelf = "Shelf", notes = "Notes", clips = "Clips", mirror = "Mirror"
+    case home = "Home", lyrics = "Lyrics", shelf = "Shelf", notes = "Notes", clips = "Clips", mirror = "Mirror", settings = "Settings"
     var id: String { rawValue }
+    /// Tabs on the strip; Settings opens from the button in the header.
+    static let strip = allCases.filter { $0 != .settings }
 }
 
 enum Mood {
@@ -18,6 +20,8 @@ enum Mood {
     }
 }
 
+enum SettingsPage: String, CaseIterable { case theme = "Theme", look = "Character", charging = "Charging", island = "Island", system = "System" }
+
 enum OneShotKind { case shootWeb, wave }
 struct OneShot: Equatable {
     let kind: OneShotKind
@@ -30,6 +34,7 @@ struct NotchGeometry: Equatable {
     var height: CGFloat = 32
 
     init() {}
+    init(width: CGFloat, height: CGFloat) { self.width = width; self.height = height }
     init(screen: NSScreen) {
         if screen.safeAreaInsets.top > 0,
            let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
@@ -61,7 +66,7 @@ final class CompanionState: ObservableObject {
     @Published var playhead = Playhead()
     /// Current weather where you are (approximate) and what the spider wears for it.
     @Published var weather: WeatherNow?
-    var weatherMood: WeatherMood { weather?.mood ?? .none }
+    var weatherMood: WeatherMood { weatherOutfits ? weather?.mood ?? .none : .none }
     private let weatherService = WeatherService()
     private var downloadsWatcher: FolderWatcher?
     private var screenshotWatcher: FolderWatcher?
@@ -78,6 +83,11 @@ final class CompanionState: ObservableObject {
 
     /// Paper ticket shown briefly when a new song starts.
     @Published var songCard: SongCard?
+    /// Volume ticket under the notch while the volume is being changed.
+    @Published var volumeHUD: VolumeHUD?
+    private let volumeWatcher = VolumeWatcher()
+    private let volumeKeys = VolumeKeys()
+    private var volumeClear: DispatchWorkItem?
     private var lastTrackKey: String?
     private var cardClear: DispatchWorkItem?
     @Published var lyrics: Lyrics?
@@ -86,6 +96,95 @@ final class CompanionState: ObservableObject {
     @Published var showRibbon = UserDefaults.standard.object(forKey: "showRibbon") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showRibbon, forKey: "showRibbon") }
     }
+
+    // MARK: settings
+    private static func setting(_ key: String, default fallback: Bool) -> Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? fallback : UserDefaults.standard.bool(forKey: key)
+    }
+    /// Nothing shows at the notch (no spider, bars, lyrics, cards or volume ticket) until the cursor goes up to it.
+    @Published var hideUntilHover = setting("hideUntilHover", default: false) {
+        didSet {
+            UserDefaults.standard.set(hideUntilHover, forKey: "hideUntilHover")
+            if hideUntilHover { act = nil; songCard = nil; volumeHUD = nil }
+        }
+    }
+    @Published var showSongCards = setting("showSongCards", default: true) {
+        didSet { UserDefaults.standard.set(showSongCards, forKey: "showSongCards") }
+    }
+    /// Show the paper ticket instead of Apple's volume popup. Needs Accessibility, so it is only asked for
+    /// when this is switched on. Already on where that permission was given before the switch existed.
+    @Published var volumeTicket = setting("volumeTicket", default: AXIsProcessTrusted()) {
+        didSet {
+            UserDefaults.standard.set(volumeTicket, forKey: "volumeTicket")
+            if volumeTicket { volumeKeys.start(ask: true) } else { volumeKeys.stop(); volumeHUD = nil }
+        }
+    }
+    /// Remember copied text and pictures. Off also stops looking at the clipboard at all.
+    @Published var keepClips = setting("keepClips", default: true) {
+        didSet {
+            UserDefaults.standard.set(keepClips, forKey: "keepClips")
+            lastPasteboardCount = NSPasteboard.general.changeCount   // nothing copied while it was off
+        }
+    }
+    /// Forgets everything copied, on screen and in the search index.
+    func clearClips() {
+        clips = []
+        onClipsCleared?()
+    }
+    @Published var chargeLight = setting("chargeLight", default: true) {
+        didSet { UserDefaults.standard.set(chargeLight, forKey: "chargeLight") }
+    }
+    @Published var chargeSound = setting("chargeSound", default: true) {
+        didSet { UserDefaults.standard.set(chargeSound, forKey: "chargeSound") }
+    }
+    /// The avatar dropping down on its thread: wandering, waving, eating the bolt.
+    @Published var showActs = setting("showActs", default: true) {
+        didSet { UserDefaults.standard.set(showActs, forKey: "showActs"); if !showActs { act = nil } }
+    }
+    @Published var weatherOutfits = setting("weatherOutfits", default: true) {
+        didSet { UserDefaults.standard.set(weatherOutfits, forKey: "weatherOutfits") }
+    }
+    @Published var avatar = UserDefaults.standard.string(forKey: "avatar") ?? "spider" {
+        didSet { SpriteLibrary.shared.avatar = avatar; UserDefaults.standard.set(avatar, forKey: "avatar") }
+    }
+    @Published var coat = UserDefaults.standard.string(forKey: "coat") ?? "own" {
+        didSet { SpriteLibrary.shared.coat = coat; UserDefaults.standard.set(coat, forKey: "coat") }
+    }
+    @Published var theme = UserDefaults.standard.string(forKey: "theme") ?? "riso" {
+        willSet { Theme.use(newValue) }
+        didSet {
+            UserDefaults.standard.set(theme, forKey: "theme")
+            guard theme != oldValue, let art = originalArt, let url = artURL else { return }
+            risoArt = RisoPrint.make(from: art, key: url.absoluteString, theme: Theme.current)   // reprint the cover
+        }
+    }
+    @Published var chargeLook = ChargeLook.load() { didSet { chargeLook.save() } }
+    @Published var settingsPage = SettingsPage.theme
+    /// The light style dropdown: open or not, and the style the cursor rests on.
+    @Published var styleMenu = false
+    @Published var styleHover: ChargeLook.Style?
+    var shownLook: ChargeLook {
+        var look = chargeLook
+        if let styleHover { look.style = styleHover }
+        return look
+    }
+    /// Set by the app delegate: try the sound on its own.
+    var onSoundAudition: (() -> Void)?
+    /// The settings come back if the notch is reopened soon after trying the light.
+    private var settingsUntil = Date.distantPast
+
+    /// Close the notch so the light is in full view, then play it.
+    func tryChargeLight() {
+        settingsUntil = Date().addingTimeInterval(60)
+        if !debugPinnedOpen { onCloseRequest?() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.onChargerConnected?() }
+    }
+
+    /// The closed notch should look like a plain notch right now.
+    var isPlain: Bool { hideUntilHover && !expanded }
+    /// Nothing may pop up below the closed notch: hidden for a video, or hidden by choice.
+    private var isQuiet: Bool { isHidden || hideUntilHover }
+
     private var lyricsKey = ""
     private var lyricsTask: Task<Void, Never>?
     @Published var oneShot: OneShot?
@@ -141,13 +240,14 @@ final class CompanionState: ObservableObject {
     /// Search keeps its index in step through these.
     var onNotesSaved: ((String) -> Void)?
     var onTextCopied: ((String) -> Void)?
+    var onClipsCleared: (() -> Void)?
     var onScreenshotCaught: ((URL) -> Void)?
     private var expandWork: DispatchWorkItem?
 
     static let sleepyAfter: TimeInterval = 120
 
     var mood: Mood {
-        if battery.isLow || ProcessInfo.processInfo.environment["NOTCH_DEBUG_LOWBATTERY"] != nil { return .alarmed }
+        if battery.isLow || DebugHooks.env["NOTCH_DEBUG_LOWBATTERY"] != nil { return .alarmed }
         if idleSeconds > Self.sleepyAfter { return .sleepy }
         if playing { return .happy }
         return .idle
@@ -157,18 +257,25 @@ final class CompanionState: ObservableObject {
 
     /// Lyric ribbon shows under the collapsed notch while a song with synced lyrics is playing.
     var ribbonVisible: Bool {
-        showRibbon && !expanded && !isHidden && act == nil && songCard == nil && lyrics != nil && (track?.isPlaying ?? false || playhead.playing)
+        showRibbon && !expanded && !isQuiet && act == nil && songCard == nil && volumeHUD == nil && lyrics != nil && (track?.isPlaying ?? false || playhead.playing)
     }
 
     /// The Mirror tab opens taller so the camera can show a whole face.
     var expandedHeight: CGFloat {
         if capturing { return 156 }   // the capture card is short
-        return tab == .mirror ? Metrics.mirrorHeight : Metrics.expandedHeight
+        switch tab {
+        case .mirror: return Metrics.mirrorHeight
+        case .settings: return Metrics.settingsHeight
+        default: return Metrics.expandedHeight
+        }
     }
 
     // MARK: lifecycle
 
     func start() {
+        Theme.use(theme)
+        SpriteLibrary.shared.avatar = avatar
+        SpriteLibrary.shared.coat = coat
         loadShelf()
         audio.onActiveChange = { [weak self] active in self?.playing = active }
         audio.start()
@@ -181,12 +288,14 @@ final class CompanionState: ObservableObject {
             self.scheduleActs()
         }
         every(2) { [weak self] in self?.updateBattery() }
+        powerWatcher.onChange = { [weak self] in self?.updateBattery() }   // react to the charger right away
+        powerWatcher.start()
         every(1) { [weak self] in self?.refreshTrack() }
         every(0.5) { [weak self] in self?.checkPasteboard() }
         refreshTrack()
 
         // Test runs (any NOTCH_DEBUG_* variable) skip the real late-night yawn unless it's the act being tested.
-        let env = ProcessInfo.processInfo.environment
+        let env = DebugHooks.env
         if env.keys.contains(where: { $0.hasPrefix("NOTCH_DEBUG") }) && env["NOTCH_DEBUG_ACT"] != "yawn" {
             lastYawn = .distantFuture
         }
@@ -216,6 +325,17 @@ final class CompanionState: ObservableObject {
         outputWatcher.onBluetoothConnected = { [weak self] name in self?.perform(.hello(name)) }
         outputWatcher.start()
 
+        volumeWatcher.onChange = { [weak self] level, muted in self?.showVolume(level, muted: muted) }
+        volumeWatcher.start()
+        // Take over the volume keys so the notch ticket replaces Apple's popup. While the notch is
+        // open, hidden for a show, or the output has no adjustable volume, macOS handles them as usual.
+        volumeKeys.shouldHandle = { [weak self] in
+            guard let self else { return false }
+            return self.volumeTicket && !self.expanded && !self.isQuiet && self.volumeWatcher.canSetVolume
+        }
+        volumeKeys.perform = { [weak self] key, fine in self?.volumeKey(key, fine: fine) }
+        if volumeTicket { volumeKeys.start(ask: false) }
+
         if env["NOTCH_DEBUG_CARD"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                 guard let self else { return }
@@ -224,8 +344,15 @@ final class CompanionState: ObservableObject {
             }
         }
 
+        if let page = env["NOTCH_DEBUG_PAGE"], let p = SettingsPage.allCases.first(where: { $0.rawValue.lowercased() == page }) { settingsPage = p }
+        if env["NOTCH_DEBUG_MENU"] == "1" { styleMenu = true }
+        // Debug: NOTCH_DEBUG_CHARGE=1 plays the charger effect shortly after launch.
+        if env["NOTCH_DEBUG_CHARGE"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.chargerConnected() }
+        }
+
         // Debug: NOTCH_DEBUG_ACT=swing|cross|munch|hello|yawn|low plays that act shortly after launch.
-        if let debug = ProcessInfo.processInfo.environment["NOTCH_DEBUG_ACT"] {
+        if let debug = DebugHooks.env["NOTCH_DEBUG_ACT"] {
             let kind: ActKind? = [
                 "swing": .wander(traverse: false), "cross": .wander(traverse: true), "munch": .munch,
                 "hello": .hello("AirPods Pro"), "yawn": .yawn("it's 1:12 am. sleep?"), "low": .lowBattery,
@@ -235,12 +362,46 @@ final class CompanionState: ObservableObject {
         }
     }
 
+    // MARK: volume
+
+    func showVolume(_ level: Float, muted: Bool) {
+        guard volumeTicket, !expanded, !isQuiet else { return }   // open notch / watching a show: stay out of the way
+        let now = Date()
+        if var hud = volumeHUD, now.timeIntervalSince(hud.lastChange) < VolumeHUD.hold + VolumeHUD.fold * 0.5 {
+            hud.level = level; hud.muted = muted; hud.lastChange = now   // keys still coming: update in place
+            volumeHUD = hud
+        } else {
+            volumeHUD = VolumeHUD(level: level, muted: muted, start: now, lastChange: now)
+        }
+        volumeClear?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.volumeHUD = nil }
+        volumeClear = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + VolumeHUD.hold + VolumeHUD.fold + 0.05, execute: work)
+    }
+
+    private func volumeKey(_ key: VolumeKeys.Key, fine: Bool) {
+        guard let now = volumeWatcher.read() else { return }
+        let step: Float = fine ? 1 / 64 : 1 / 16
+        switch key {
+        case .up:
+            // Snap to the step grid so 16 presses always go 0 -> 100.
+            volumeWatcher.setVolume(((now.volume + step) / step).rounded() * step)
+        case .down:
+            volumeWatcher.setVolume(((now.volume - step) / step).rounded() * step)
+        case .mute:
+            volumeWatcher.setMuted(!now.muted)
+        }
+        // Show it even when nothing changed (already at 0 or 100), so the press gets feedback.
+        if let after = volumeWatcher.read() { showVolume(after.volume, muted: after.muted) }
+    }
+
     // MARK: spider acts
 
     /// Asks the app to show the notch over a fullscreen window for this many seconds.
     var onPeekRequest: ((TimeInterval) -> Void)?
 
     func perform(_ kind: ActKind, tries: Int = 0) {
+        guard !hideUntilHover, showActs || kind.isCatch || kind.isSnap else { return }
         if isHidden {
             // Fullscreen: stay out of the way, except a screenshot or download pops in briefly.
             guard kind.isCatch || kind.isSnap, let peek = onPeekRequest else { return }
@@ -276,13 +437,10 @@ final class CompanionState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + new.duration, execute: work)
     }
 
-    /// Idle swings every 25-50 s, and a sleepy nudge after midnight.
+    /// A sleepy nudge after midnight. (Random idle swings below the notch were turned off
+    /// on request; the spider only drops down to react to something.)
     private func scheduleActs() {
         let now = Date()
-        if now >= nextWander {
-            nextWander = now.addingTimeInterval(.random(in: 25...50))
-            if mood != .sleepy && !ribbonVisible && songCard == nil { perform(.wander(traverse: Bool.random())) }
-        }
         let hour = Calendar.current.component(.hour, from: now)
         if hour < 5, idleSeconds < 120, now.timeIntervalSince(lastYawn) > 40 * 60 {
             lastYawn = now
@@ -319,7 +477,7 @@ final class CompanionState: ObservableObject {
     /// A photo strip came out of the booth: shelf it, and the spider shows it off once the notch closes.
     func boothSaved(_ file: URL, image: CGImage) {
         Log.write("booth: saved strip \(file.lastPathComponent)")
-        if ProcessInfo.processInfo.environment["NOTCH_DEBUG_BOOTH_DIR"] == nil { addToShelf(file) }
+        if DebugHooks.env["NOTCH_DEBUG_BOOTH_DIR"] == nil { addToShelf(file) }
         snapThumb = NSImage(cgImage: image, size: NSSize(width: image.width / 3, height: image.height / 3))
         perform(.snapped)
     }
@@ -335,13 +493,28 @@ final class CompanionState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.perform(.weather(tag)) }
     }
 
+    /// Set by the app delegate: plays the line of light gliding to the notch.
+    var onChargerConnected: (() -> Void)?
+    private let powerWatcher = PowerWatcher()
+
+    /// Light shoots up to the notch, then the spider drops down to eat the bolt as it lands.
+    private func chargerConnected() {
+        guard !isHidden else { return }   // watching a video: stay out of the way
+        guard chargeLight || chargeSound else { perform(.munch); return }
+        onChargerConnected?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + chargeLook.hit) { [weak self] in
+            guard let self, self.battery.onAC else { return }
+            self.perform(.munch)
+        }
+    }
+
     private func updateBattery() {
         let old = battery
         let new = BatteryInfo.read()
         guard new != old else { return }
         battery = new
         guard new.hasBattery else { return }
-        if new.onAC && !old.onAC { perform(.munch) }
+        if new.onAC && !old.onAC { chargerConnected() }
         if !new.onAC && new.level <= 20 && (old.level > 20 || old.onAC) { perform(.lowBattery) }
     }
 
@@ -360,6 +533,7 @@ final class CompanionState: ObservableObject {
         expandWork?.cancel()
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if value {
+            if tab == .settings && !debugPinnedOpen && Date() > settingsUntil { tab = .home }   // settings doesn't stick
             act = nil        // the spider climbs back in when the panel opens
             songCard = nil
             if let c = lastCatch, Date().timeIntervalSince(c) < 60 { tab = .shelf }
@@ -409,8 +583,9 @@ final class CompanionState: ObservableObject {
         guard url != artURL else { return }
         artURL = url
         guard let url else { originalArt = nil; risoArt = nil; return }
+        let look = Theme.current
         Task { [weak self] in
-            let (art, riso) = await Self.prepareArt(url)
+            let (art, riso) = await Self.prepareArt(url, look)
             await MainActor.run {
                 guard let self, self.artURL == url else { return }
                 self.originalArt = art
@@ -419,11 +594,11 @@ final class CompanionState: ObservableObject {
         }
     }
 
-    static func prepareArt(_ url: URL?) async -> (NSImage?, NSImage?) {
+    static func prepareArt(_ url: URL?, _ look: ThemeColors) async -> (NSImage?, NSImage?) {
         let art = await ArtLoader.load(url)
         guard let art, let url else { return (art, nil) }
         let riso = await Task.detached(priority: .userInitiated) {
-            RisoPrint.make(from: art, key: url.absoluteString)
+            RisoPrint.make(from: art, key: url.absoluteString, theme: look)
         }.value
         return (art, riso)
     }
@@ -441,11 +616,12 @@ final class CompanionState: ObservableObject {
 
     func showSongCard(for t: Track) {
         let key = "\(t.title)|\(t.artist)"
+        let look = Theme.current
         Task { [weak self] in
-            let (art, riso) = await Self.prepareArt(t.artworkURL)
+            let (art, riso) = await Self.prepareArt(t.artworkURL, look)
             await MainActor.run {
                 guard let self, self.lastTrackKey == key || self.lastTrackKey == nil,
-                      !self.expanded, !self.isHidden else { return }
+                      self.showSongCards, !self.expanded, !self.isQuiet else { return }
                 let card = SongCard(title: t.title, artist: t.artist, art: riso ?? art, start: Date())
                 self.act = nil
                 self.songCard = card
@@ -460,7 +636,7 @@ final class CompanionState: ObservableObject {
     /// Keeps the extrapolated playhead smooth; only snaps on seeks, pauses or drift.
     private func updatePlayhead(position: Double, playing: Bool) {
         // Debug: NOTCH_DEBUG_LYRIC_LINE=n simulates playback starting just before lyric line n.
-        if let n = ProcessInfo.processInfo.environment["NOTCH_DEBUG_LYRIC_LINE"].flatMap(Int.init) {
+        if let n = DebugHooks.env["NOTCH_DEBUG_LYRIC_LINE"].flatMap(Int.init) {
             if let lines = lyrics?.lines, !playhead.playing, n < lines.count {
                 playhead = Playhead(position: lines[n].start - 0.2, at: Date(), playing: true)
             }
@@ -475,7 +651,7 @@ final class CompanionState: ObservableObject {
 
     private func loadLyricsIfNeeded(for track: Track?) {
         // Debug: NOTCH_DEBUG_LYRICS_FILE=<lrclib lyricsfile> uses local lyrics instead of fetching.
-        if let path = ProcessInfo.processInfo.environment["NOTCH_DEBUG_LYRICS_FILE"] {
+        if let path = DebugHooks.env["NOTCH_DEBUG_LYRICS_FILE"] {
             if lyrics == nil, let text = try? String(contentsOfFile: path, encoding: .utf8) {
                 lyrics = LyricsService.parseLyricsFile(text)
                 lyricsStatus = lyrics == nil ? .notFound : .found
@@ -545,6 +721,7 @@ final class CompanionState: ObservableObject {
     }
 
     private func checkPasteboard() {
+        guard keepClips else { return }
         let pb = NSPasteboard.general
         guard pb.changeCount != lastPasteboardCount else { return }
         lastPasteboardCount = pb.changeCount
@@ -584,9 +761,10 @@ final class CompanionState: ObservableObject {
 
     // MARK: shelf
 
+    /// Newest first: a new file (or one dropped again) goes to the front.
     func addToShelf(_ url: URL) {
-        guard !shelf.contains(where: { $0.url == url }) else { return }
-        shelf.append(ShelfItem(url: url))
+        shelf.removeAll { $0.url == url }
+        shelf.insert(ShelfItem(url: url), at: 0)
         saveShelf()
         trigger(.shootWeb)
     }
@@ -603,7 +781,14 @@ final class CompanionState: ObservableObject {
     }
 
     private func loadShelf() {
-        let paths = UserDefaults.standard.stringArray(forKey: "shelf") ?? []
+        let d = UserDefaults.standard
+        var paths = d.stringArray(forKey: "shelf") ?? []
+        // Older builds saved the shelf oldest first; flip it once.
+        if !d.bool(forKey: "shelfNewestFirst") {
+            paths.reverse()
+            d.set(paths, forKey: "shelf")
+            d.set(true, forKey: "shelfNewestFirst")
+        }
         shelf = paths.map { URL(fileURLWithPath: $0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
             .map { ShelfItem(url: $0) }

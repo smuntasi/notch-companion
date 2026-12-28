@@ -22,44 +22,100 @@ struct PixelIcon: View {
     }
 }
 
-/// Loads design/sprites.json (bundled as Contents/Resources/sprites.json) into CGImages.
+/// A coat color for the avatar: light, main, dark and darkest body colors.
+struct Coat: Identifiable {
+    let id: String, name: String
+    let ramp: [Character: String]?      // nil keeps the avatar's own colors
+
+    init(_ id: String, _ name: String, _ l: String, _ r: String, _ d: String, _ v: String, extra: [Character: String] = [:]) {
+        self.id = id; self.name = name; ramp = extra.merging(["L": l, "R": r, "D": d, "V": v]) { $1 }
+    }
+    private init() { id = "own"; name = "Original"; ramp = nil }
+
+    static let all = [
+        Coat(),
+        Coat("red", "Red", "#ff4653", "#e0262f", "#a71939", "#651635"),
+        Coat("gold", "Gold", "#ffe07a", "#f2b632", "#b97a1c", "#6d4214"),
+        Coat("green", "Green", "#8fe388", "#3fb562", "#257a4b", "#154a36"),
+        Coat("blue", "Blue", "#7cc4ff", "#3a86e8", "#2657a8", "#1a326b"),
+        Coat("violet", "Violet", "#c29bff", "#8a55e0", "#5c35a3", "#371f69"),
+        Coat("pink", "Pink", "#ffb3d2", "#f573a8", "#bf4480", "#73254f"),
+        Coat("ink", "Ink", "#6c6f86", "#41435a", "#2a2b3e", "#181824"),
+        // All black and white, cheeks and edge light included, to go with the Ticket theme.
+        Coat("paper", "Black and white", "#ffffff", "#f2f0ea", "#cfccc4", "#141315",
+             extra: ["B": "#141315", "P": "#cfccc4", "Y": "#ffffff", "C": "#dddad2", "W": "#ffffff", "N": "#141315", "T": "#8b8880"]),
+    ]
+}
+
+/// The little one on the island. The spider lives in sprites.json, the others in avatars.json.
+struct Avatar: Identifiable {
+    let id: String, name: String
+    fileprivate let palette: [Character: String]
+    fileprivate let sprites: [String: [String: Any]]
+}
+
+/// Loads design/sprites.json and design/avatars.json (bundled in Contents/Resources) into CGImages.
 final class SpriteLibrary {
     static let shared = SpriteLibrary()
-    private(set) var sheets: [String: SpriteSheet] = [:]
+    private(set) var avatars: [Avatar] = []
+    /// What every sprite on screen is drawn with, unless a view asks for another one.
+    var avatar = "spider", coat = "own"
+    private(set) var sheets: [String: SpriteSheet] = [:]      // the pixel icons
+    private var cache: [String: SpriteSheet] = [:]
 
     private init() {
-        let candidates = [
-            Bundle.main.url(forResource: "sprites", withExtension: "json"),
-            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("design/sprites.json"),
-        ].compactMap { $0 }
-        guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
-              let data = try? Data(contentsOf: url),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let paletteRaw = json["palette"] as? [String: Any],
+        guard let json = Self.load("sprites"), let palette = json["palette"] as? [String: Any],
               let sprites = json["sprites"] as? [String: [String: Any]] else {
             NSLog("NotchCompanion: could not load sprites.json")
             return
         }
+        let base = Self.colors(palette)
+        avatars = [Avatar(id: "spider", name: "Spider", palette: base, sprites: sprites)]
+        for (name, icon) in json["icons"] as? [String: [String: Any]] ?? [:] {
+            sheets["icon_" + name] = Self.sheet(icon, palette: base)
+        }
+        guard let more = Self.load("avatars"), let shared = more["palette"] as? [String: Any] else { return }
+        for a in more["avatars"] as? [[String: Any]] ?? [] {
+            guard let id = a["id"] as? String, let name = a["name"] as? String, let ramp = a["ramp"] as? [String: Any],
+                  let sprites = a["sprites"] as? [String: [String: Any]] else { continue }
+            avatars.append(Avatar(id: id, name: name, palette: Self.colors(shared).merging(Self.colors(ramp)) { $1 }, sprites: sprites))
+        }
+    }
 
-        var palette: [Character: (UInt8, UInt8, UInt8)] = [:]
-        for (key, value) in paletteRaw {
-            guard let ch = key.first, let hex = value as? String else { continue }
-            var s = hex; if s.hasPrefix("#") { s.removeFirst() }
+    private static func load(_ name: String) -> [String: Any]? {
+        let url = Bundle.main.url(forResource: name, withExtension: "json")
+            ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("design/\(name).json")
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private static func colors(_ raw: [String: Any]) -> [Character: String] {
+        var out: [Character: String] = [:]
+        for (key, value) in raw { if let ch = key.first, let hex = value as? String { out[ch] = hex } }
+        return out
+    }
+
+    private static func sheet(_ sprite: [String: Any], palette: [Character: String]) -> SpriteSheet? {
+        guard let w = sprite["w"] as? Int, let h = sprite["h"] as? Int,
+              let frames = sprite["frames"] as? [[String]] else { return nil }
+        let rgb = palette.mapValues { hex -> (UInt8, UInt8, UInt8) in
             var v: UInt64 = 0
-            Scanner(string: s).scanHexInt64(&v)
-            palette[ch] = (UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff))
+            Scanner(string: String(hex.drop { $0 == "#" })).scanHexInt64(&v)
+            return (UInt8((v >> 16) & 0xff), UInt8((v >> 8) & 0xff), UInt8(v & 0xff))
         }
+        return SpriteSheet(frames: frames.compactMap { image(rows: $0, w: w, h: h, palette: rgb) },
+                           fps: sprite["fps"] as? Double ?? 4, size: w, height: h)
+    }
 
-        let icons = json["icons"] as? [String: [String: Any]] ?? [:]
-        for (prefix, group) in [("", sprites), ("icon_", icons)] {
-            for (name, sprite) in group {
-                guard let w = sprite["w"] as? Int, let h = sprite["h"] as? Int,
-                      let frames = sprite["frames"] as? [[String]] else { continue }
-                let fps = sprite["fps"] as? Double ?? 4
-                let images = frames.compactMap { Self.image(rows: $0, w: w, h: h, palette: palette) }
-                sheets[prefix + name] = SpriteSheet(frames: images, fps: fps, size: w, height: h)
-            }
-        }
+    /// Drawn the first time it is needed, then kept.
+    private func sheet(_ name: String, avatar id: String, coat coatID: String) -> SpriteSheet? {
+        let key = "\(id)|\(coatID)|\(name)"
+        if let done = cache[key] { return done }
+        guard let who = avatars.first(where: { $0.id == id }) ?? avatars.first, let raw = who.sprites[name] else { return nil }
+        let ramp = Coat.all.first { $0.id == coatID }?.ramp ?? [:]
+        let made = Self.sheet(raw, palette: who.palette.merging(ramp) { $1 })
+        cache[key] = made
+        return made
     }
 
     private static func image(rows: [String], w: Int, h: Int, palette: [Character: (UInt8, UInt8, UInt8)]) -> CGImage? {
@@ -78,8 +134,8 @@ final class SpriteLibrary {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
-    func frame(_ name: String, at date: Date, since start: Date? = nil, once: Bool = false) -> CGImage? {
-        guard let sheet = sheets[name], !sheet.frames.isEmpty else { return nil }
+    func frame(_ name: String, at date: Date, since start: Date? = nil, once: Bool = false, avatar id: String? = nil, coat paint: String? = nil) -> CGImage? {
+        guard let sheet = sheet(name, avatar: id ?? avatar, coat: paint ?? coat), !sheet.frames.isEmpty else { return nil }
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return sheet.frames[0] }
         let t = date.timeIntervalSince(start ?? Date(timeIntervalSinceReferenceDate: 0))
         var i = Int(max(0, t) * sheet.fps)
@@ -94,10 +150,12 @@ struct SpriteImage: View {
     let date: Date
     var start: Date? = nil
     var once = false
+    var avatar: String? = nil
+    var coat: String? = nil
     let size: CGFloat
 
     var body: some View {
-        if let img = SpriteLibrary.shared.frame(name, at: date, since: start, once: once) {
+        if let img = SpriteLibrary.shared.frame(name, at: date, since: start, once: once, avatar: avatar, coat: coat) {
             Image(decorative: img, scale: 1)
                 .resizable()
                 .interpolation(.none)

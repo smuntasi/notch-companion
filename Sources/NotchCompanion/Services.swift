@@ -1,3 +1,5 @@
+import ImageIO
+import UniformTypeIdentifiers
 import AppKit
 import IOKit.ps
 
@@ -164,4 +166,28 @@ struct ShelfItem: Identifiable, Equatable {
         return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
     }
     var icon: NSImage { NSWorkspace.shared.icon(forFile: url.path) }
+    var isImage: Bool { (UTType(filenameExtension: url.pathExtension)?.conforms(to: .image)) ?? false }
+}
+
+/// Shelf image previews, decoded off the main thread once and kept in memory.
+enum ShelfThumbnails {
+    private static let cache = NSCache<NSURL, NSImage>()
+
+    static func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
+
+    static func load(_ url: URL) async -> NSImage? {
+        if let hit = cached(url) { return hit }
+        let image = await Task.detached(priority: .utility) { () -> NSImage? in
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 240,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+            ]
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+            return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        }.value
+        if let image { cache.setObject(image, forKey: url as NSURL) }
+        return image
+    }
 }

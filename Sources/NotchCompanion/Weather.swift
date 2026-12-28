@@ -52,7 +52,7 @@ final class WeatherService: NSObject, CLLocationManagerDelegate {
 
     func start() {
         // Debug: NOTCH_DEBUG_WEATHER=rain|storm|snow|hot|cold fakes the weather, no location or network.
-        if let fake = ProcessInfo.processInfo.environment["NOTCH_DEBUG_WEATHER"] {
+        if let fake = DebugHooks.env["NOTCH_DEBUG_WEATHER"] {
             let samples: [String: WeatherNow] = [
                 "rain": .init(temperatureC: 12, feelsLikeC: 10, code: 63, isDay: true),
                 "storm": .init(temperatureC: 18, feelsLikeC: 18, code: 95, isDay: true),

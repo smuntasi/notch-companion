@@ -63,6 +63,6 @@ struct PolaroidView: View {
         .padding(.top, 5).padding(.horizontal, 5).padding(.bottom, 4)
         .background(shape.fill(Theme.paper))
         .overlay(shape.strokeBorder(Theme.blue, lineWidth: 1))
-        .background(shape.fill(Theme.pink).offset(x: 2, y: 2))
+        .background(shape.fill(Theme.shade).offset(x: Theme.shift, y: Theme.shift))
     }
 }

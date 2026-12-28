@@ -12,7 +12,7 @@ analytics and no third-party dependencies.
 | Log | `~/Library/Logs/NotchCompanion.log` | File `0600`, capped at about 200 KB; contains status lines, not copied text or notes |
 | Photo booth strips | `~/Pictures/Notch Booth` | Only when you take one |
 
-Delete the search index file to clear search and clipboard history.
+Settings > System turns clipboard history off or erases it, on screen and on disk.
 
 ## Clipboard
 
@@ -21,8 +21,8 @@ Copies are skipped entirely when the copying app marks them as concealed or tran
 Bitwarden, Keychain Access and others). Text that looks like a credential is also never
 stored: private key blocks, common API key and token formats (OpenAI, Anthropic, Stripe,
 GitHub, Slack, AWS, Google, JWTs), and long random-looking single tokens. This is a
-safety net, not a guarantee. If you copy secrets often, consider turning off clipboard
-history in your own build.
+safety net, not a guarantee. If you copy secrets often, turn clipboard history off in
+Settings > System; the app then doesn't look at the clipboard at all.
 
 ## Network
 
@@ -43,11 +43,21 @@ Links found in clipboard history are only opened if they are `http` or `https`.
   or user input is ever placed into a script.
 - The app only talks to Spotify or Music if they are already running.
 - The camera runs only while the Mirror tab is open.
-- The login item is only registered for the copy installed in `/Applications`.
+- Nothing is added to your login items unless you turn on "Open at login".
+- Accessibility is only requested if you turn on the volume ticket. The app then asks macOS only for
+  media-key events, never for typed keys, and reacts to volume up, volume down and mute.
+- The app runs with the hardened runtime, so other programs can't inject code into it and use its
+  permissions.
+- In release builds, the permissions you grant belong to that exact build. Another app can't claim
+  them by copying the bundle ID.
+- Testing switches (`NOTCH_*` environment variables) are compiled out of normal builds.
+- `release.sh` refuses to package a build with the testing switches on or the builder's home folder path in it.
 
 ## Known limits
 
-- Builds are ad-hoc signed and not notarized, and do not use the hardened runtime.
+- Builds are ad-hoc signed and not notarized, so Apple has not scanned them. Check the SHA-256 on the
+  release page, or build from source.
+- The app is not sandboxed.
 - Fullscreen detection uses a private CoreGraphics function.
 - Notes are stored unencrypted in the app's defaults, like most notes apps' local data.
 

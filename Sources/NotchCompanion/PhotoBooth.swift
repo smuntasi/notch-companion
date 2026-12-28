@@ -156,7 +156,7 @@ enum PhotoBooth {
 
     /// ~/Pictures/Notch Booth (or NOTCH_DEBUG_BOOTH_DIR for test runs).
     static var folder: URL {
-        if let dir = ProcessInfo.processInfo.environment["NOTCH_DEBUG_BOOTH_DIR"] { return URL(fileURLWithPath: dir) }
+        if let dir = DebugHooks.env["NOTCH_DEBUG_BOOTH_DIR"] { return URL(fileURLWithPath: dir) }
         let pictures = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Pictures")
         return pictures.appendingPathComponent("Notch Booth")
@@ -180,7 +180,7 @@ enum PhotoBooth {
         byReference: true)
 
     static func playShutter() {
-        guard ProcessInfo.processInfo.environment["NOTCH_DEBUG_BOOTH_DIR"] == nil else { return }
+        guard DebugHooks.env["NOTCH_DEBUG_BOOTH_DIR"] == nil else { return }
         shutter?.stop()
         shutter?.play()
     }

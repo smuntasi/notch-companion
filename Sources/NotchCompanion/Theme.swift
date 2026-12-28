@@ -18,36 +18,13 @@ extension Color {
     }
 }
 
-/// "Paper / Riso" theme (design/options.html): warm paper, blue ink, and a fluoro-pink
-/// second print pass that lands slightly off-register.
-enum Theme {
-    static let paper = Color(hex: "#fff5df")
-    static let tile = Color(hex: "#f7e9c8")
-    static let tileHover = Color(hex: "#f2dfb6")
-    static let ink = Color(hex: "#20265d")
-    static let inkSoft = Color(hex: "#20265d").opacity(0.62)
-    static let blue = Color(hex: "#263b9e")
-    static let pink = Color(hex: "#fa6e96")
-    static let dot = Color(hex: "#263b9e").opacity(0.13)
-    static let red = Color(hex: "#d8333f")
-    static let cream = Color(hex: "#fff5df")          // text on the black band / blue fills
-    static let thread = Color(hex: "#fff5df")
-    // Names still used by the camera view.
-    static let frame = Color(hex: "#263b9e")
-    static let muted = Color(hex: "#20265d").opacity(0.62)
-
-    static func serif(_ size: CGFloat, bold: Bool = false, italic: Bool = false) -> Font {
-        let name = bold ? (italic ? "Georgia-BoldItalic" : "Georgia-Bold") : (italic ? "Georgia-Italic" : "Georgia")
-        return .custom(name, size: size)
-    }
-}
-
 enum Metrics {
     static let wing: CGFloat = 55
     static let flare: CGFloat = 8
     static let expandedWidth: CGFloat = 560
     static let expandedHeight: CGFloat = 200
     static let mirrorHeight: CGFloat = 300
+    static let settingsHeight: CGFloat = 300
     static let collapsedRadius: CGFloat = 12
     static let expandedRadius: CGFloat = 24
     static let headerHeight: CGFloat = 32
@@ -76,20 +53,21 @@ struct RisoCard<Content: View>: View {
     var radius: CGFloat = 16
     var padding = EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
     var fill: Color = Theme.tile
+    var tear: CGFloat? = nil        // where a ticket is perforated, from the left
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .padding(padding)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.blue, lineWidth: 1))
-            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.pink).offset(x: 2, y: 2))
+            .printed(Theme.shape(radius, tear: tear), fill: fill)
+            .overlay(CardTrim(tear: tear))
     }
 }
 
 /// Faint blue halftone dot grid printed on the paper.
 struct DotGrid: View {
     var spacing: CGFloat = 4
+    var color = Theme.blue.opacity(0.13)
     var body: some View {
         Canvas { c, size in
             var p = Path()
@@ -102,7 +80,7 @@ struct DotGrid: View {
                 }
                 y += spacing
             }
-            c.fill(p, with: .color(Theme.dot))
+            c.fill(p, with: .color(color))
         }
         .allowsHitTesting(false)
     }
@@ -121,11 +99,11 @@ struct InkButton: View {
 
     var body: some View {
         Button(action: action) {
-            InkIcon(kind: icon, color: primary ? Theme.cream : color)
+            InkIcon(kind: icon, color: primary ? Theme.onMain : color)
                 .frame(width: iconSize, height: iconSize)
                 .frame(width: size, height: size)
                 .background(Circle().fill(primary ? Theme.blue : (hover ? color.opacity(0.12) : .clear)))
-                .background(Circle().fill(primary ? Theme.pink : .clear).offset(x: 1.5, y: 1.5))
+                .background(Circle().fill(primary ? Theme.shade : .clear).offset(x: Theme.shift * 0.75, y: Theme.shift * 0.75))
                 .contentShape(Circle())
                 .scaleEffect(hover ? 1.06 : 1)
         }
@@ -139,7 +117,7 @@ struct InkButton: View {
 
 /// Simple ink-drawn vector icons (no emoji, no symbol fonts).
 struct InkIcon: View {
-    enum Kind { case play, pause, prev, next, power, close, pin, pinned, check, tray, file, note, bolt }
+    enum Kind { case play, pause, prev, next, power, close, pin, pinned, check, tray, file, note, bolt, sliders }
     let kind: Kind
     var color: Color = Theme.ink
 
@@ -204,6 +182,15 @@ struct InkIcon: View {
                     p.move(to: CGPoint(x: w * 0.1, y: y)); p.addLine(to: CGPoint(x: i == 2 ? w * 0.6 : w * 0.9, y: y))
                 }
                 c.stroke(p, with: .color(color), style: stroke)
+            case .sliders:
+                for (i, knob) in [0.68, 0.3, 0.6].enumerated() {
+                    let y = h * (0.14 + 0.36 * CGFloat(i)), r = w * 0.13, x = w * knob
+                    var p = Path()
+                    p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: x - r, y: y))
+                    p.move(to: CGPoint(x: x + r, y: y)); p.addLine(to: CGPoint(x: w, y: y))
+                    c.stroke(p, with: .color(color), style: stroke)
+                    c.stroke(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(color), style: stroke)
+                }
             case .bolt:
                 c.fill(tri([CGPoint(x: w * 0.6, y: 0), CGPoint(x: w * 0.12, y: h * 0.58), CGPoint(x: w * 0.46, y: h * 0.58),
                             CGPoint(x: w * 0.38, y: h), CGPoint(x: w * 0.88, y: h * 0.4), CGPoint(x: w * 0.54, y: h * 0.4)]),

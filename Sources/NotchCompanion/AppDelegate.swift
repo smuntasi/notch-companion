@@ -1,6 +1,5 @@
 import AppKit
 import Carbon.HIToolbox
-import ServiceManagement
 import SwiftUI
 
 /// Borderless panel that can sit on top of the menu bar and take keyboard focus
@@ -21,8 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Hidden while a fullscreen app or fullscreen video is on the notch screen.
     private var hiddenForFullscreen = false
     private var fullscreenTimer: Timer?
+    private var videoStoppedAt: Date?
     private var captureHotKey: HotKey?
     private var search: SearchController?
+    private let chargeEffect = ChargeEffectController()
 
     private var panelSize: NSSize {
         NSSize(width: Metrics.expandedWidth + 2 * Metrics.flare + 2 * Metrics.windowPadding,
@@ -51,8 +52,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         position()
         panel.orderFrontRegardless()
 
+        state.onChargerConnected = { [weak self] in
+            guard let self else { return }
+            self.chargeEffect.play(on: self.targetScreen(), notch: self.state.notch,
+                                   below: self.panel.level, fromRight: ChargePort.isOnRight(),
+                                   look: self.state.chargeLook,
+                                   plain: self.state.isPlain, light: self.state.chargeLight, withSound: self.state.chargeSound)
+        }
+        state.onSoundAudition = { [weak self] in
+            guard let self else { return }
+            self.chargeEffect.audition(self.state.chargeLook)
+        }
         state.start()
-        enableLaunchAtLogin()
 
         // Quick capture from anywhere: Control-Option-Space.
         state.onCloseRequest = { [weak self] in self?.close() }
@@ -93,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checkFullscreen()
 
         // Debug hooks used for screenshots: NOTCH_DEBUG_EXPANDED=1 NOTCH_DEBUG_TAB=shelf
-        let env = ProcessInfo.processInfo.environment
+        let env = DebugHooks.env
         if let tab = env["NOTCH_DEBUG_TAB"], let t = Tab.allCases.first(where: { $0.rawValue.lowercased() == tab.lowercased() }) {
             state.tab = t
         }
@@ -103,19 +114,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if env["NOTCH_DEBUG_EXPANDED"] != nil {
             state.debugPinnedOpen = true
             open()
-        }
-    }
-
-    /// Registers as a login item, but only for the installed copy in /Applications
-    /// (so test builds in build/ never add themselves). Remove it in System Settings > General > Login Items.
-    private func enableLaunchAtLogin() {
-        guard Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
-        let service = SMAppService.mainApp
-        guard service.status != .enabled else { return }
-        do {
-            try service.register()
-        } catch {
-            NSLog("NotchCompanion: could not register login item: \(error.localizedDescription)")
         }
     }
 
@@ -138,7 +136,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func shapeRect(expanded: Bool, extraBelow: CGFloat = 0) -> NSRect {
         let f = panel.frame
         let g = state.notch
-        let w = (expanded ? Metrics.expandedWidth : g.collapsedWidth) + 2 * Metrics.flare
+        let w = expanded ? Metrics.expandedWidth + 2 * Metrics.flare
+            : state.hideUntilHover ? g.width            // only the notch itself, not the menu bar beside it
+            : g.collapsedWidth + 2 * Metrics.flare
         let h = (expanded ? state.expandedHeight : g.height) + extraBelow
         // +4 above the top so the very top pixel row counts as inside.
         return NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h + 4)
@@ -152,13 +152,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func checkFullscreen() {
         guard !state.debugPinnedOpen else { return }
-        let fullscreen = ProcessInfo.processInfo.environment["NOTCH_DEBUG_FULLSCREEN"] != nil || FullscreenDetector.isFullscreen(on: targetScreen())
+        // Stay visible on fullscreen Spaces (fullscreen editors, terminals, browsers) and only
+        // get out of the way when something is actually being watched there.
+        let watching = DebugHooks.env["NOTCH_DEBUG_FULLSCREEN"] != nil
+            || (FullscreenDetector.isFullscreen(on: targetScreen()) && VideoDetector.frontAppIsPlayingVideo())
+        var fullscreen = watching
+        if watching {
+            videoStoppedAt = nil
+        } else if hiddenForFullscreen {
+            // Paused or buffering: wait a moment before popping back in.
+            let stopped = videoStoppedAt ?? Date()
+            videoStoppedAt = stopped
+            if Date().timeIntervalSince(stopped) < 2.5 { fullscreen = true }
+        }
         guard fullscreen != hiddenForFullscreen else { return }
+        videoStoppedAt = nil
         hiddenForFullscreen = fullscreen
+        if fullscreen && state.expanded {
+            // Video started while the notch is open under the cursor: let the user finish,
+            // and hide once they move away.
+            hoverRevealed = true
+            return
+        }
+        if !fullscreen && hoverRevealed {
+            hoverRevealed = false   // already on screen; skip the fade-in
+            return
+        }
         state.isHidden = fullscreen
         if fullscreen { state.act = nil; state.songCard = nil }
         if fullscreen {
-            if state.expanded { close() }
             NSAnimationContext.runAnimationGroup({ ctx in
                 ctx.duration = 0.2
                 panel.animator().alphaValue = 0
@@ -189,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         peekEnd?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.hiddenForFullscreen else { return }   // left fullscreen meanwhile: stay
+            guard let self, self.hiddenForFullscreen, !self.hoverRevealed else { return }   // left fullscreen or hovering: stay
             self.state.isHidden = true
             self.state.act = nil
             NSAnimationContext.runAnimationGroup({ ctx in
@@ -206,8 +228,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func poll() {
-        if hiddenForFullscreen { return }
         let mouse = NSEvent.mouseLocation
+        if hiddenForFullscreen && !hoverRevealed {
+            // Hidden for a video: pushing the cursor up into the notch still brings it out.
+            guard shapeRect(expanded: false).insetBy(dx: -6, dy: 0).contains(mouse) else { return }
+            revealForHover()
+        }
 
         // Detect a file drag in progress anywhere on screen.
         let dragPB = NSPasteboard(name: .drag)
@@ -267,5 +293,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.orderOut(nil)
             panel.orderFrontRegardless()
         }
+        if hoverRevealed { endHoverReveal() }
+    }
+
+    /// Shown over a video because the cursor went up to the notch.
+    private var hoverRevealed = false
+
+    private func revealForHover() {
+        hoverRevealed = true
+        peekEnd?.cancel()
+        state.isHidden = false
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            panel.animator().alphaValue = 1
+        }
+        Log.write("revealed over fullscreen video by hover")
+    }
+
+    private func endHoverReveal() {
+        hoverRevealed = false
+        guard hiddenForFullscreen else { return }   // video stopped meanwhile: stay visible
+        state.isHidden = true
+        state.act = nil
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.2
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, self.hiddenForFullscreen, !self.hoverRevealed else { return }
+            self.panel.orderOut(nil)
+        })
     }
 }

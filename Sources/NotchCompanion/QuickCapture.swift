@@ -66,7 +66,7 @@ struct QuickCaptureView: View {
             // Give the panel a moment to become key, then put the cursor in the field.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { focused = true }
             // Debug: NOTCH_DEBUG_CAPTURE_TEXT types and saves a sample note.
-            if let sample = ProcessInfo.processInfo.environment["NOTCH_DEBUG_CAPTURE_TEXT"] {
+            if let sample = DebugHooks.env["NOTCH_DEBUG_CAPTURE_TEXT"] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { text = sample }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { save() }
             }

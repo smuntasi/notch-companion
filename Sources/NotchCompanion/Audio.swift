@@ -46,7 +46,7 @@ final class AudioLevels: ObservableObject {
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        if ProcessInfo.processInfo.environment["NOTCH_NO_AUDIO_CAPTURE"] != nil { tapEnabled = false }
+        if DebugHooks.env["NOTCH_NO_AUDIO_CAPTURE"] != nil { tapEnabled = false }
     }
 
     func openPrivacySettings() {

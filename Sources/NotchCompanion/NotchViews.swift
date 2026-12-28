@@ -35,9 +35,10 @@ struct NotchRootView: View {
 
     var body: some View {
         let g = state.notch
-        let bodyW = state.expanded ? Metrics.expandedWidth : g.collapsedWidth
-        let bodyH = state.expanded ? state.expandedHeight : g.height
         let f = Metrics.flare
+        // Plain: tuck the shape in behind the real notch, where it can't be seen.
+        let bodyW = state.expanded ? Metrics.expandedWidth : (state.isPlain ? g.width - 2 * f : g.collapsedWidth)
+        let bodyH = state.expanded ? state.expandedHeight : g.height
         let radius = state.expanded ? Metrics.expandedRadius : Metrics.collapsedRadius
         let shape = NotchShape(flare: f, bottomRadius: radius)
 
@@ -45,28 +46,33 @@ struct NotchRootView: View {
             // Black around the hardware notch; the paper sheet below fades in as it opens.
             shape.fill(Color.black)
             PaperSheet(radius: radius)
+                .id(state.theme)
                 .padding(.horizontal, f)
                 .padding(.top, g.height)
                 .opacity(state.expanded ? 1 : 0)
 
             if state.showContent {
                 ExpandedView()
+                    .id(state.theme)     // redraw everything in the new colors
                     .transition(.asymmetric(
                         insertion: .opacity.combined(with: .offset(y: -6)).combined(with: .scale(scale: 0.97, anchor: .top)),
                         removal: .opacity))
             } else {
                 CollapsedView()
                     .frame(width: g.collapsedWidth, height: g.height)
+                    .opacity(state.isPlain ? 0 : 1)
                     .transition(.opacity)
             }
         }
         .frame(width: bodyW + 2 * f, height: bodyH)
         .clipShape(shape)
+        .opacity(state.isPlain ? 0 : 1)
         .shadow(color: Color(hex: "#171319").opacity(state.expanded ? 0.22 : 0), radius: 11, y: 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(LyricRibbon())  // current lyric line on a paper strip below the notch
         .overlay(SongCardView())  // ticket that drops down when a new song starts
         .overlay(SpiderRig())    // swings below the notch, outside the clipped shape
+        .overlay(VolumeHUDView()) // volume ticket while the volume keys are pressed
     }
 }
 
@@ -76,8 +82,7 @@ struct PaperSheet: View {
     var body: some View {
         let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius, style: .continuous)
         ZStack {
-            Theme.paper
-            DotGrid()
+            SheetPrint()
         }
         .clipShape(shape)
     }
@@ -92,9 +97,11 @@ struct CollapsedView: View {
         HStack(spacing: 0) {
             SpiderBadge(sprite: state.mood.miniSprite, away: state.act != nil)
                 .frame(width: Metrics.wing, height: state.notch.height)
+                .overlay(WingTrim(leading: true))
             Spacer().frame(width: state.notch.width)
             RightWing()
                 .frame(width: Metrics.wing, height: state.notch.height)
+                .overlay(WingTrim(leading: false))
         }
     }
 }
@@ -107,7 +114,7 @@ struct SpiderBadge: View {
         DancingSprite(name: sprite, size: 18)
             .opacity(away ? 0 : 1)
             .frame(width: 26, height: 24)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.blue))
+            .background(Theme.shape(8).fill(Theme.current.badge))
     }
 }
 
@@ -123,13 +130,13 @@ struct RightWing: View {
                         Text("\(state.battery.level)%").font(Theme.serif(10, bold: true)).foregroundColor(Theme.red)
                     }
                 } else {
-                    PinkBars()
+                    PinkBars(color: Theme.spark)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if !state.shelf.isEmpty {
-                Circle().fill(Theme.pink).frame(width: 5, height: 5)
+                Circle().fill(Theme.spark).frame(width: 5, height: 5)
                     .padding(.top, 5).padding(.trailing, 5)
             }
         }
@@ -144,14 +151,22 @@ struct PinkBars: View {
     var bands: [Int] = [0, 1, 3, 5, 6]
     var width: CGFloat = 3
     var gap: CGFloat = 3
+    var color = Theme.pink
 
     var body: some View {
         HStack(alignment: .center, spacing: gap) {
             ForEach(peaks.indices, id: \.self) { i in
                 let level = audio.bands[min(bands[i], audio.bands.count - 1)]
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(Theme.pink)
-                    .frame(width: width, height: 3 + (peaks[i] - 3) * level)
+                let height = 3 + (peaks[i] - 3) * level
+                switch Theme.skin {
+                case .ticket:       // barcode bars
+                    Rectangle().fill(color).frame(width: [1.5, 3.5, 1.5, 2.5, 1.5][i % 5], height: height)
+                case .handheld:     // stacked pixels
+                    VStack(spacing: 1) { ForEach(0..<max(1, Int(height / 4)), id: \.self) { _ in Rectangle().fill(color).frame(width: 3, height: 3) } }
+                        .frame(height: 18, alignment: .bottom)
+                default:
+                    RoundedRectangle(cornerRadius: 1).fill(color).frame(width: width, height: height)
+                }
             }
         }
         .frame(height: 18)
@@ -185,6 +200,7 @@ struct ExpandedView: View {
                     case .notes: NotesTab()
                     case .clips: ClipsTab()
                     case .mirror: MirrorTab()
+                    case .settings: SettingsTab()
                     }
                 }
                 .id(state.tab)
@@ -215,7 +231,7 @@ struct HeaderView: View {
                 .clipped()
             Text(state.mood.label.lowercased())
                 .font(Theme.serif(12, italic: true))
-                .foregroundColor(state.mood == .alarmed ? Theme.pink : Theme.cream)
+                .foregroundColor(state.mood == .alarmed ? Theme.spark : Theme.cream)
             // Quick capture from the island (same as Control-Option-Space).
             JotButton(active: state.capturing) { state.onCaptureRequest?() }
             Spacer()
@@ -230,6 +246,10 @@ struct HeaderView: View {
             Text(Self.timeFormat.string(from: state.now))
                 .font(Theme.serif(11))
                 .foregroundColor(Theme.cream)
+            InkButton(icon: .sliders, size: 20, iconSize: 10, color: state.tab == .settings ? Theme.spark : Theme.cream, label: "Settings") {
+                if state.capturing { return }
+                withAnimation(CompanionState.tabSpring) { state.tab = state.tab == .settings ? .home : .settings }
+            }
             InkButton(icon: .power, size: 20, iconSize: 9, color: Theme.cream, label: "Quit Notch Companion") {
                 NSApp.terminate(nil)
             }
@@ -242,7 +262,7 @@ struct TabStrip: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(Tab.allCases) { tab in
+            ForEach(Tab.strip) { tab in
                 TabPill(tab: tab, selected: state.tab == tab) {
                     withAnimation(CompanionState.tabSpring) { state.tab = tab }
                 }
@@ -258,14 +278,15 @@ struct TabPill: View {
     @State private var hover = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let shape = Theme.shape(9)
         Button(action: action) {
             Text(tab.rawValue)
                 .font(Theme.serif(11, bold: true))
-                .foregroundColor(selected ? Theme.cream : Theme.ink)
+                .foregroundColor(selected ? Theme.current.onTab : Theme.current.onSheet)
+                .lineLimit(1).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(shape.fill(selected ? Theme.blue : (hover ? Theme.ink.opacity(0.07) : .clear)))
-                .background(shape.fill(selected ? Theme.pink : .clear).offset(x: 2, y: 2))
+                .background(shape.fill(selected ? Theme.current.tab : (hover ? Theme.current.onSheet.opacity(0.1) : .clear)))
+                .background(shape.fill(selected ? Theme.shade : .clear).offset(x: Theme.shift, y: Theme.shift))
                 .contentShape(shape)
         }
         .buttonStyle(.plain)

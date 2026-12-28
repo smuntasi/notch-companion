@@ -131,10 +131,11 @@ final class SearchController: NSObject {
         state.onNotesSaved = { SearchIndex.shared.syncNotes($0) }
         for clip in state.clips.reversed() { if let t = clip.text { SearchIndex.shared.addClip(t, date: clip.date) } }
         state.onTextCopied = { SearchIndex.shared.addClip($0) }
+        state.onClipsCleared = { SearchIndex.shared.clearClips() }
 
         // Screenshots: read the ones already there (only new or changed ones after the first time),
         // then each new one as it's taken.
-        if let folder = ProcessInfo.processInfo.environment["NOTCH_DEBUG_SHOT_DIR"].map({ URL(fileURLWithPath: $0) }) ?? Screenshots.folder {
+        if let folder = DebugHooks.env["NOTCH_DEBUG_SHOT_DIR"].map({ URL(fileURLWithPath: $0) }) ?? Screenshots.folder {
             SearchIndex.shared.scanScreenshots(in: folder) { [weak self] done, total in
                 guard let self else { return }
                 self.model.indexing = done < total ? (done, total) : nil
@@ -147,7 +148,7 @@ final class SearchController: NSObject {
         }
 
         // Debug: NOTCH_DEBUG_SEARCH="query" opens the panel with that query.
-        if let q = ProcessInfo.processInfo.environment["NOTCH_DEBUG_SEARCH"] {
+        if let q = DebugHooks.env["NOTCH_DEBUG_SEARCH"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 self?.show()
                 self?.model.query = q
@@ -159,7 +160,11 @@ final class SearchController: NSObject {
         if panel?.isVisible == true { hide() } else { show() }
     }
 
+    private var panelTheme = ""
+
     private func show() {
+        if panelTheme != Theme.current.id { panel = nil }     // build it again in the new colors
+        panelTheme = Theme.current.id
         let panel = self.panel ?? makePanel()
         self.panel = panel
         model.note = nil
@@ -338,7 +343,7 @@ struct SearchPanelView: View {
     @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = Theme.shape(16)
         VStack(alignment: .leading, spacing: 0) {
             field
             chips.padding(.top, 10)
@@ -371,7 +376,7 @@ struct SearchPanelView: View {
     }
 
     private var field: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = Theme.shape(10)
         return HStack(spacing: 10) {
             Image(nsImage: SearchController.webLensIcon(size: 18, color: NSColor(Theme.blue)))
                 .renderingMode(.template)
@@ -396,7 +401,7 @@ struct SearchPanelView: View {
         .frame(height: 44)
         .background(shape.fill(Theme.paper))
         .overlay(shape.strokeBorder(Theme.blue, lineWidth: 1))
-        .background(shape.fill(Theme.pink).offset(x: 2, y: 2))
+        .background(shape.fill(Theme.shade).offset(x: Theme.shift, y: Theme.shift))
     }
 
     private var chips: some View {
@@ -516,7 +521,7 @@ struct SearchRow: View {
     let selected: Bool
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let shape = Theme.shape(9)
         HStack(spacing: 8) {
             thumb
             VStack(alignment: .leading, spacing: 1) {
@@ -538,7 +543,7 @@ struct SearchRow: View {
         .frame(minHeight: 45)
         .background(shape.fill(Theme.tile))
         .overlay(shape.strokeBorder(Theme.blue, lineWidth: selected ? 1 : 0))
-        .background(shape.fill(Theme.pink).offset(x: 2, y: 2).opacity(selected ? 1 : 0))
+        .background(shape.fill(Theme.shade).offset(x: Theme.shift, y: Theme.shift).opacity(selected ? 1 : 0))
         .contentShape(shape)
         .animation(.easeOut(duration: 0.1), value: selected)
     }
@@ -553,7 +558,7 @@ struct SearchRow: View {
     }
 
     private var thumb: some View {
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = Theme.shape(6)
         return ZStack {
             shape.fill(Theme.paper)
             shape.strokeBorder(Theme.blue.opacity(0.5), lineWidth: 1)
@@ -698,16 +703,16 @@ struct SearchChip: View {
     let action: () -> Void
     @State private var hover = false
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = Theme.shape(8)
         Button(action: action) {
             Text(title)
                 .font(Theme.serif(11))
-                .foregroundColor(active ? Theme.cream : Theme.ink)
+                .foregroundColor(active ? Theme.onMain : Theme.ink)
                 .padding(.horizontal, 9)
                 .frame(height: 24)
                 .background(shape.fill(active ? Theme.blue : (hover ? Theme.paper : Theme.tile)))
                 .overlay(shape.strokeBorder(active ? Theme.blue : Theme.ink.opacity(0.22), lineWidth: 1))
-                .background(shape.fill(Theme.pink).offset(x: 2, y: 2).opacity(active ? 1 : 0))
+                .background(shape.fill(Theme.shade).offset(x: Theme.shift, y: Theme.shift).opacity(active ? 1 : 0))
                 .contentShape(shape)
         }
         .buttonStyle(.plain)

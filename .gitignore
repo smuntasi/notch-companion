@@ -9,6 +9,18 @@ DerivedData/
 # macOS
 .DS_Store
 
+# Personal files that must never be published
+.env*
+*.p12
+*.pem
+*.key
+*.sqlite*
+*.m4a
+*.mp3
+*.wav
+*.aiff
+.keep-permissions
+
 # Logs and local test output
 *.log
 
@@ -18,3 +30,4 @@ DEMO_SHOTLIST.md
 
 # Large demo video for LinkedIn, kept local (the README uses demo.gif)
 docs/media/demo.mp4
+docs/media/demo-linkedin.mp4

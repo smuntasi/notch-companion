@@ -208,7 +208,7 @@ struct SpiderRig: View {
                             // A pink bolt flies in from the lower left and gets eaten.
                             let from = CGPoint(x: bodyTop.x - 44, y: bodyTop.y + size + 18)
                             let to = CGPoint(x: bodyTop.x - 2, y: bodyTop.y + size * 0.6)
-                            InkIcon(kind: .bolt, color: Theme.pink)
+                            InkIcon(kind: .bolt, color: Theme.spark)
                                 .frame(width: 10, height: 14)
                                 .scaleEffect(1 - 0.7 * b)
                                 .position(x: from.x + (to.x - from.x) * b, y: from.y + (to.y - from.y) * b)
@@ -260,7 +260,7 @@ struct PaperTag: View {
     let text: String
     var icon: InkIcon.Kind? = nil
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = Theme.shape(8)
         HStack(spacing: 5) {
             if let icon { InkIcon(kind: icon, color: Theme.blue).frame(width: 8, height: 10) }
             Text(text)
@@ -268,9 +268,7 @@ struct PaperTag: View {
                 .foregroundColor(Theme.ink)
         }
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(shape.fill(Theme.paper))
-            .overlay(shape.strokeBorder(Theme.blue, lineWidth: 1))
-            .background(shape.fill(Theme.pink).offset(x: 1.5, y: 1.5))
+            .printed(shape, shift: 0.75)
     }
 }
 

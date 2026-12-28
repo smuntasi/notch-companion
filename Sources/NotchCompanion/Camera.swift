@@ -95,7 +95,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
 
     func start() {
         // Debug: run the filter pipeline on a still image instead of the camera.
-        if let path = ProcessInfo.processInfo.environment["NOTCH_DEBUG_CAMERA_IMAGE"],
+        if let path = DebugHooks.env["NOTCH_DEBUG_CAMERA_IMAGE"],
            let img = CIImage(contentsOf: URL(fileURLWithPath: path)) {
             status = .authorized
             debugImage = img
@@ -171,7 +171,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
             guard now - lastASCII >= 0.05 else { return }
             lastASCII = now
             let text = asciiText(img, cols: g.cols, rows: g.rows, aspect: aspect)
-            if let out = ProcessInfo.processInfo.environment["NOTCH_DEBUG_ASCII_OUT"] { try? text.write(toFile: out, atomically: true, encoding: .utf8) }
+            if let out = DebugHooks.env["NOTCH_DEBUG_ASCII_OUT"] { try? text.write(toFile: out, atomically: true, encoding: .utf8) }
             // Draw the characters into an image here, off the main thread, so the UI never stalls.
             guard let cg = renderASCII(text, size: size) else { return }
             DispatchQueue.main.async { self.frame = cg }
