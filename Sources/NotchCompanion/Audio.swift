@@ -23,6 +23,8 @@ final class AudioLevels: ObservableObject {
 
     /// Set by CompanionState from Spotify/Music polling.
     var trackPlaying = false { didSet { if trackPlaying != oldValue { playingChanged() } } }
+    /// False while the bars and the dancing can't be seen (plain or hidden notch): then nothing listens or ticks.
+    var watched = true { didSet { if watched != oldValue { playingChanged() } } }
     var onActiveChange: ((Bool) -> Void)?
 
     private let tap = SpotifyTap()
@@ -42,10 +44,16 @@ final class AudioLevels: ObservableObject {
 
     private let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
-    func start() {
+    /// Ticks only while there is something to move; `tick` stops it once the bars have settled.
+    private func startTicking() {
+        guard timer == nil else { return }
+        lastTick = Date()
         let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+    }
+
+    func start() {
         if DebugHooks.env["NOTCH_NO_AUDIO_CAPTURE"] != nil { tapEnabled = false }
     }
 
@@ -58,7 +66,8 @@ final class AudioLevels: ObservableObject {
     /// Tap on while Spotify plays; off again after a short pause so nothing listens when idle.
     private func playingChanged() {
         stopWork?.cancel()
-        if trackPlaying {
+        startTicking()
+        if trackPlaying && watched {
             startTapIfNeeded()
         } else {
             let work = DispatchWorkItem { [weak self] in self?.stopTap() }
@@ -95,7 +104,7 @@ final class AudioLevels: ObservableObject {
         let dt = Float(min(0.1, now.timeIntervalSince(lastTick)))
         lastTick = now
 
-        if trackPlaying && !tap.isRunning { startTapIfNeeded() }
+        if trackPlaying && watched && !tap.isRunning { startTapIfNeeded() }
 
         var targets = [Float](repeating: 0, count: Self.bandCount)
         let active = trackPlaying
@@ -141,6 +150,10 @@ final class AudioLevels: ObservableObject {
         if active != isActive {
             isActive = active
             onActiveChange?(active)
+        }
+        if !watched || (!active && smoothed.allSatisfy { $0 == 0 }) {
+            timer?.invalidate()
+            timer = nil
         }
     }
 

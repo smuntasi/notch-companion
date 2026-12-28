@@ -57,10 +57,9 @@ struct NotchRootView: View {
                     .transition(.asymmetric(
                         insertion: .opacity.combined(with: .offset(y: -6)).combined(with: .scale(scale: 0.97, anchor: .top)),
                         removal: .opacity))
-            } else {
+            } else if !state.isPlain {     // nothing to animate behind the real notch
                 CollapsedView()
                     .frame(width: g.collapsedWidth, height: g.height)
-                    .opacity(state.isPlain ? 0 : 1)
                     .transition(.opacity)
             }
         }

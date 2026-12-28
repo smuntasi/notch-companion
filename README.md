@@ -13,7 +13,7 @@ no accounts, no tracking.
 
 ## Install
 
-1. Download `NotchCompanion-1.0.0.dmg` from the
+1. Download `NotchCompanion-1.0.1.dmg` from the
    [latest release](https://github.com/smuntasi/notch-companion/releases/latest).
 2. Open it and drag **Notch Companion** onto **Applications**.
 3. Open Notch Companion from Applications. macOS will say it can't check the app, because it isn't
@@ -30,7 +30,7 @@ Macs it sits at the top center of the main screen.
 To check the download first, compare this with the `.sha256` file on the release page:
 
 ```bash
-shasum -a 256 ~/Downloads/NotchCompanion-1.0.0.dmg
+shasum -a 256 ~/Downloads/NotchCompanion-1.0.1.dmg
 ```
 
 Rather not trust a download? [Build it yourself](#build-it-yourself), it takes a few minutes.

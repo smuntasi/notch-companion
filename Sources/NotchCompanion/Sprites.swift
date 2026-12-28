@@ -144,6 +144,11 @@ final class SpriteLibrary {
     }
 }
 
+extension SpriteLibrary {
+    /// How long each picture of a sprite stays up.
+    func frameTime(_ name: String) -> TimeInterval { 1 / max(1, sheet(name, avatar: avatar, coat: coat)?.fps ?? 4) }
+}
+
 /// A crisp (nearest-neighbor) sprite image for one moment in time.
 struct SpriteImage: View {
     let name: String
@@ -196,14 +201,70 @@ struct DancingSprite: View {
     var strength: CGFloat = 1
 
     var body: some View {
-        // Full frame rate only while music plays; otherwise just enough for the sprite's own frames.
-        TimelineView(.animation(minimumInterval: audio.isActive ? nil : 1.0 / 30.0)) { ctx in
-            let p = audio.pulse(at: ctx.date) * strength
-            SpriteImage(name: name, date: ctx.date, size: size)
-                .dressed(name, size: size)
-                .scaleEffect(x: 1 + 0.08 * p, y: 1 - 0.07 * p, anchor: .bottom)   // squash on the hit
-                .rotationEffect(.degrees(Double(audio.lean * 9 * p)))
-                .offset(y: -3 * p * (size / 18))                                   // little hop
+        // Full frame rate only while music plays. Otherwise a plain layer swaps the pictures, because
+        // every SwiftUI redraw lays out the whole window again.
+        if audio.isActive {
+            TimelineView(.animation) { ctx in pose(ctx.date) }
+        } else {
+            IdleSprite(name: name).frame(width: size, height: size).dressed(name, size: size)
+        }
+    }
+
+    private func pose(_ date: Date) -> some View {
+        let p = audio.pulse(at: date) * strength
+        return SpriteImage(name: name, date: date, size: size)
+            .dressed(name, size: size)
+            .scaleEffect(x: 1 + 0.08 * p, y: 1 - 0.07 * p, anchor: .bottom)   // squash on the hit
+            .rotationEffect(.degrees(Double(audio.lean * 9 * p)))
+            .offset(y: -3 * p * (size / 18))                                   // little hop
+    }
+}
+
+/// A looping sprite drawn by a bare layer instead of SwiftUI, cheap enough to run all day.
+struct IdleSprite: NSViewRepresentable {
+    let name: String
+
+    func makeNSView(context: Context) -> LayerView { LayerView() }
+    func updateNSView(_ view: LayerView, context: Context) { view.name = name; view.draw() }
+
+    final class LayerView: NSView {
+        var name = ""
+        private var timer: Timer?
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layerContentsRedrawPolicy = .never
+            layer?.magnificationFilter = .nearest
+            layer?.contentsGravity = .resize
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            timer?.invalidate()
+            timer = nil
+            if window != nil { draw() }
+        }
+
+        /// Shows the picture for this moment, then waits for the next one.
+        func draw() {
+            timer?.invalidate()
+            guard window != nil else { return }
+            let step = SpriteLibrary.shared.frameTime(name)
+            // Nothing to see while the notch is hidden for a video.
+            if window?.isVisible == true, let img = SpriteLibrary.shared.frame(name, at: Date()) {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer?.contents = img
+                CATransaction.commit()
+            }
+            let rest = step - Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: step)
+            let t = Timer(timeInterval: rest + 0.005, repeats: false) { [weak self] _ in self?.draw() }
+            RunLoop.main.add(t, forMode: .common)
+            timer = t
         }
     }
 }

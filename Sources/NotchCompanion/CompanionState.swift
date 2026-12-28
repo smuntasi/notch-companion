@@ -282,15 +282,30 @@ final class CompanionState: ObservableObject {
 
         every(1) { [weak self] in
             guard let self else { return }
-            self.now = Date()
-            self.idleSeconds = IdleClock.seconds()
+            // Each of these redraws the notch, so while it's closed only say when something visible changes.
+            let now = Date(), idle = IdleClock.seconds()
+            if self.expanded || !Calendar.current.isDate(now, equalTo: self.now, toGranularity: .minute) { self.now = now }
+            if (idle > Self.sleepyAfter) != (self.idleSeconds > Self.sleepyAfter) || (idle < 120) != (self.idleSeconds < 120) {
+                self.idleSeconds = idle
+            }
             if self.playing { self.tapeSeconds += 1 }
             self.scheduleActs()
         }
         every(2) { [weak self] in self?.updateBattery() }
         powerWatcher.onChange = { [weak self] in self?.updateBattery() }   // react to the charger right away
         powerWatcher.start()
-        every(1) { [weak self] in self?.refreshTrack() }
+        // Ask every second while music plays or the notch is open, otherwise every five. Spotify and Music
+        // also announce play, pause and new songs, so those still show right away.
+        every(1) { [weak self] in
+            guard let self else { return }
+            self.trackAge += 1
+            if self.audio.trackPlaying || self.expanded || self.trackAge >= 5 { self.refreshTrack() }
+        }
+        for name in ["com.spotify.client.PlaybackStateChanged", "com.apple.Music.playerInfo"] {
+            DistributedNotificationCenter.default().addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] _ in
+                self?.refreshTrack()
+            }
+        }
         every(0.5) { [weak self] in self?.checkPasteboard() }
         refreshTrack()
 
@@ -520,6 +535,7 @@ final class CompanionState: ObservableObject {
 
     private func every(_ interval: TimeInterval, _ block: @escaping () -> Void) {
         let t = Timer(timeInterval: interval, repeats: true) { _ in block() }
+        t.tolerance = interval * 0.1   // lets macOS wake up once for several timers
         RunLoop.main.add(t, forMode: .common)
         timers.append(t)
     }
@@ -533,6 +549,8 @@ final class CompanionState: ObservableObject {
         expandWork?.cancel()
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if value {
+            now = Date()
+            refreshTrack()
             if tab == .settings && !debugPinnedOpen && Date() > settingsUntil { tab = .home }   // settings doesn't stick
             act = nil        // the spider climbs back in when the panel opens
             songCard = nil
@@ -565,7 +583,11 @@ final class CompanionState: ObservableObject {
 
     // MARK: music
 
+    /// Seconds since the player was last asked.
+    private var trackAge = 0
+
     private func refreshTrack() {
+        trackAge = 0
         MediaBridge.fetch { [weak self] t, position in
             guard let self else { return }
             if self.track != t { self.track = t }

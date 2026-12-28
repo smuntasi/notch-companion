@@ -88,9 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.poll() }
-        RunLoop.main.add(t, forMode: .common)
-        pollTimer = t
+        poll()
 
         // Hide during fullscreen video / fullscreen apps: react to Space and app switches right away,
         // and re-check every 0.75 s as a fallback.
@@ -99,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ws.addObserver(self, selector: #selector(checkFullscreenSoon), name: name, object: nil)
         }
         let ft = Timer(timeInterval: 0.75, repeats: true) { [weak self] _ in self?.checkFullscreen() }
+        ft.tolerance = 0.15
         RunLoop.main.add(ft, forMode: .common)
         fullscreenTimer = ft
         checkFullscreen()
@@ -227,7 +226,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Log.write("peek over fullscreen for a catch")
     }
 
+    /// Looks at the cursor 60 times a second while the notch is open, the cursor is near it or a button
+    /// is down (a file may be on its way), and 12 times a second otherwise.
     private func poll() {
+        checkCursor()
+        state.audio.watched = !state.isPlain && !state.isHidden
+        let near = shapeRect(expanded: true).insetBy(dx: -150, dy: -100).contains(NSEvent.mouseLocation)
+        let fast = state.expanded || near || NSEvent.pressedMouseButtons != 0
+        let t = Timer(timeInterval: fast ? 1.0 / 60 : 1.0 / 12, repeats: false) { [weak self] _ in self?.poll() }
+        if !fast { t.tolerance = 0.02 }
+        RunLoop.main.add(t, forMode: .common)
+        pollTimer = t
+    }
+
+    private func checkCursor() {
         let mouse = NSEvent.mouseLocation
         if hiddenForFullscreen && !hoverRevealed {
             // Hidden for a video: pushing the cursor up into the notch still brings it out.

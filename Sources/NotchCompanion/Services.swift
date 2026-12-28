@@ -75,9 +75,13 @@ enum MediaBridge {
     static var lastError: Int?
     private static var lastSummary = ""
 
+    /// Compiled once each and reused (only on `queue`): compiling is the slow part, and macOS scans every new script.
+    private static var compiled: [String: NSAppleScript] = [:]
+
     private static func run(_ source: String) -> String? {
         var err: NSDictionary?
-        guard let script = NSAppleScript(source: source) else { return nil }
+        guard let script = compiled[source] ?? NSAppleScript(source: source) else { return nil }
+        compiled[source] = script
         let out = script.executeAndReturnError(&err)
         if let err {
             // -1743 = not allowed to control the app (Automation permission), -600 = app not running.
